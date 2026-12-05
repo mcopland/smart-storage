@@ -154,15 +154,6 @@ export function App() {
     setSelectedIds([]);
   }, [selectedIds, board, setSelectedIds]);
 
-  useGlobalShortcuts({
-    draggingFromTray,
-    setDraggingFromTray,
-    rotateSelection,
-    deleteSelection,
-    selectedTypeId,
-    onDeleteType: setDeleteTypeTarget,
-  });
-
   const onTrayDragStart = (e: PointerEvent, type: ItemType) => {
     e.preventDefault();
     setDraggingFromTray({ type: type.id, rot: 0 });
@@ -244,6 +235,7 @@ export function App() {
   // layout stands).
   const {
     optimizing,
+    locked,
     onOptimize,
     onPrevLayout,
     onNextLayout,
@@ -264,9 +256,30 @@ export function App() {
     onStart: () => {
       dismiss();
       clearSelection();
+      setDraggingFromTray(null);
     },
     onProgress: p => board.setPlacements(p),
     onError: showNotice,
+  });
+
+  // While the optimizer owns the board its progress posts overwrite the
+  // placements, so any edit made meanwhile would be lost or would desync
+  // inventory. Every board-mutating handler is inert while locked; the
+  // controls are also visibly disabled where they render.
+  const unlessLocked =
+    <A extends unknown[]>(fn: (...args: A) => void) =>
+    (...args: A) => {
+      if (!locked) fn(...args);
+    };
+
+  useGlobalShortcuts({
+    draggingFromTray,
+    setDraggingFromTray,
+    rotateSelection,
+    deleteSelection,
+    selectedTypeId,
+    onDeleteType: setDeleteTypeTarget,
+    locked,
   });
 
   const isWarm = t.theme === "warm";
@@ -329,15 +342,16 @@ export function App() {
             itemTypes={itemTypes}
             selectedTypeId={selectedTypeId}
             onSelectType={onSelectTrayType}
-            onStartDrag={onTrayDragStart}
-            onAddNew={onAddNew}
-            onAddItem={onAddItem}
-            onPlaceAll={onPlaceAll}
+            onStartDrag={unlessLocked(onTrayDragStart)}
+            onAddNew={unlessLocked(onAddNew)}
+            onAddItem={unlessLocked(onAddItem)}
+            onPlaceAll={unlessLocked(onPlaceAll)}
             theme={t.theme}
             iconStyle={t.iconStyle}
             layout={t.trayLayout}
             highlightedTypeId={highlightedTypeId}
             onHoverTypeId={setHighlightedTypeId}
+            locked={locked}
           />
         </aside>
 
@@ -383,9 +397,9 @@ export function App() {
             >
               <GridSurface
                 placements={placements}
-                setPlacements={board.setPlacements}
+                setPlacements={unlessLocked(board.setPlacements)}
                 inventory={inventory}
-                setInventory={board.setInventory}
+                setInventory={unlessLocked(board.setInventory)}
                 selectedIds={selectedIds}
                 setSelectedIds={onSelectPlacements}
                 gridW={gridW}
@@ -400,11 +414,12 @@ export function App() {
                 draggingFromTray={draggingFromTray}
                 setDraggingFromTray={setDraggingFromTray}
                 disabledCells={disabledCells}
-                toggleDisabledCell={toggleDisabledCell}
+                toggleDisabledCell={unlessLocked(toggleDisabledCell)}
                 highlightedTypeId={highlightedTypeId}
                 hoveredId={hoveredId}
                 onHoverPlacement={setHoveredId}
                 typesById={typeById}
+                locked={locked}
               />
             </div>
           </PannableContainer>
@@ -420,13 +435,15 @@ export function App() {
             }}
           >
             <div style={{ display: "flex", justifyContent: "center", gap: 10, flexWrap: "wrap" }}>
-              <GridSizeControls
-                gridW={gridW}
-                gridH={gridH}
-                onChangeW={onSafeResizeW}
-                onChangeH={onSafeResizeH}
-                theme={t.theme}
-              />
+              <fieldset disabled={locked} style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
+                <GridSizeControls
+                  gridW={gridW}
+                  gridH={gridH}
+                  onChangeW={unlessLocked(onSafeResizeW)}
+                  onChangeH={unlessLocked(onSafeResizeH)}
+                  theme={t.theme}
+                />
+              </fieldset>
               <ZoomSlider value={zoom} onChange={v => setTweak("zoom", v)} theme={t.theme} />
             </div>
             <ShortcutsRow theme={t.theme} />
@@ -452,6 +469,7 @@ export function App() {
             theme={t.theme}
             iconStyle={t.iconStyle}
             optimizing={optimizing}
+            locked={locked}
             explored={explored}
             stalled={stalled}
             upperBound={upperBound}
@@ -459,24 +477,24 @@ export function App() {
             bestLayoutCount={bestLayoutCount}
             bestLayouts={bestLayouts}
             layoutIndex={layoutIndex}
-            onImport={onImport}
+            onImport={unlessLocked(onImport)}
             onExport={onExport}
             onOptimize={onOptimize}
-            onPrevLayout={onPrevLayout}
-            onNextLayout={onNextLayout}
+            onPrevLayout={unlessLocked(onPrevLayout)}
+            onNextLayout={unlessLocked(onNextLayout)}
             onSaveState={onSaveState}
-            onRevert={onRevert}
+            onRevert={unlessLocked(onRevert)}
             canRevert={canRevert}
             itemTypes={itemTypes}
             typeById={typeById}
-            onUpdateType={onUpdateType}
-            onDeleteType={id => setDeleteTypeTarget(id)}
-            onEditShape={tt => setShapeEditorTarget(tt)}
+            onUpdateType={unlessLocked(onUpdateType)}
+            onDeleteType={unlessLocked((id: string) => setDeleteTypeTarget(id))}
+            onEditShape={unlessLocked((tt: ItemType) => setShapeEditorTarget(tt))}
             onSelectType={onSelectTrayType}
             highlightedTypeId={highlightedTypeId}
             onHoverTypeId={setHighlightedTypeId}
             inventory={inventory}
-            onSetStock={onSetStock}
+            onSetStock={unlessLocked(onSetStock)}
           />
         </aside>
       </main>

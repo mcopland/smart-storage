@@ -21,6 +21,8 @@ export interface TrayProps {
   layout: string;
   highlightedTypeId: string | null;
   onHoverTypeId?: (id: string | null) => void;
+  // While the optimizer owns the board, nothing in the tray may place items.
+  locked?: boolean;
 }
 
 interface TrayDragState {
@@ -47,6 +49,7 @@ export function Tray({
   layout,
   highlightedTypeId,
   onHoverTypeId,
+  locked = false,
 }: TrayProps) {
   const isWarm = theme === "warm";
   const isRail = layout === "rail";
@@ -144,7 +147,7 @@ export function Tray({
                   onSelectType(tt.id);
                 }
               }}
-              onPointerDown={e => startInteract(e, tt, !disabled)}
+              onPointerDown={e => startInteract(e, tt, !disabled && !locked)}
               onPointerEnter={() => {
                 if (onHoverTypeId) onHoverTypeId(tt.id);
               }}
@@ -229,6 +232,7 @@ export function Tray({
         {canCreateNewObject(itemTypes) ? (
           <button
             onClick={onAddNew}
+            disabled={locked}
             title="Define new object type"
             style={{
               width: tileSize,
@@ -285,13 +289,13 @@ export function Tray({
       {onPlaceAll
         && (() => {
           const remaining = itemTypes.reduce((s, tt) => s + Math.max(0, inventory[tt.id] ?? 0), 0);
-          const disabled = remaining <= 0;
+          const disabled = remaining <= 0 || locked;
           const fBorder = isWarm ? "rgba(60,50,40,0.12)" : "rgba(255,255,255,0.07)";
           const selType = selectedTypeId ? itemTypes.find(tt => tt.id === selectedTypeId) : null;
           const addStock = selType ? Math.max(0, inventory[selType.id] ?? 0) : 0;
           // Add only requires a selected object: when stock is 0 it mints a new one,
           // so the button keeps working for continuous adding.
-          const addDisabled = !selType;
+          const addDisabled = !selType || locked;
           const minting = !!selType && addStock <= 0;
           return (
             <div

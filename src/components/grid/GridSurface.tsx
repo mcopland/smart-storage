@@ -32,6 +32,9 @@ export interface GridSurfaceProps {
   onHoverPlacement?: (id: string | null) => void;
   highlightStyle: string;
   typesById: CatalogById;
+  // While the optimizer owns the board, pointer gestures (move, marquee,
+  // Alt+click, tray drop) are ignored so they can't race its progress posts.
+  locked?: boolean;
 }
 
 // The grid surface: composes the background, placed items, viz overlay, and
@@ -61,6 +64,7 @@ export function GridSurface({
   onHoverPlacement,
   highlightStyle,
   typesById,
+  locked = false,
 }: GridSurfaceProps) {
   const surfaceRef = useRef<HTMLDivElement>(null);
 
@@ -105,12 +109,18 @@ export function GridSurface({
     typesById,
   });
 
+  const onItemPointerDown = (e: React.PointerEvent, p: Placement) => {
+    if (locked) return;
+    drag.onItemPointerDown(e, p);
+  };
+
   const onSurfacePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (draggingFromTray) return;
+    if (locked || draggingFromTray) return;
     drag.onSurfacePointerDown(e);
   };
 
   const onSurfacePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (locked) return;
     if (draggingFromTray) {
       const { x, y } = cellAt(e.clientX, e.clientY);
       moveGhostTo(x, y);
@@ -120,6 +130,7 @@ export function GridSurface({
   };
 
   const onSurfacePointerUp = () => {
+    if (locked) return;
     if (draggingFromTray) {
       const drop = dropGhost();
       if (drop) {
@@ -174,7 +185,7 @@ export function GridSurface({
           selected={selectedIds.includes(p.id)}
           score={scoreData?.perItem[p.id]?.total}
           vizMode={vizMode}
-          onPointerDown={drag.onItemPointerDown}
+          onPointerDown={onItemPointerDown}
           onKeyActivate={pl => setSelectedIds(selectedIds.includes(pl.id) ? [] : [pl.id])}
           onHoverEnter={pl => onHoverPlacement && onHoverPlacement(pl.id)}
           onHoverLeave={() => onHoverPlacement && onHoverPlacement(null)}

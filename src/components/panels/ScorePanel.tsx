@@ -13,6 +13,9 @@ export interface ScorePanelProps {
   selectedTypeId: string | null;
   theme: string;
   optimizing: boolean;
+  // True while the optimizer owns the board (running or winding down after a
+  // cancel): every board-editing control is disabled.
+  locked: boolean;
   // Layout exploration stats from useOptimizer.
   explored: number;
   stalled: boolean;
@@ -59,6 +62,7 @@ export function ScorePanel({
   selectedTypeId,
   theme,
   optimizing,
+  locked,
   explored,
   stalled,
   upperBound,
@@ -258,17 +262,19 @@ export function ScorePanel({
 
         {editingType && (
           <PanelSection label={selectedPlacement ? "Edit definition" : "Edit type"} theme={theme}>
-            <SelectedEditor
-              itemType={editingType}
-              detail={selectedDetail}
-              theme={theme}
-              allTypes={itemTypes}
-              onUpdateType={onUpdateType}
-              onDeleteType={onDeleteType}
-              stock={inventory ? (inventory[editingTypeId!] ?? 0) : undefined}
-              onSetStock={onSetStock ? n => onSetStock(editingTypeId!, n) : undefined}
-              onEditShape={onEditShape}
-            />
+            <fieldset disabled={locked} style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
+              <SelectedEditor
+                itemType={editingType}
+                detail={selectedDetail}
+                theme={theme}
+                allTypes={itemTypes}
+                onUpdateType={onUpdateType}
+                onDeleteType={onDeleteType}
+                stock={inventory ? (inventory[editingTypeId!] ?? 0) : undefined}
+                onSetStock={onSetStock ? n => onSetStock(editingTypeId!, n) : undefined}
+                onEditShape={onEditShape}
+              />
+            </fieldset>
           </PanelSection>
         )}
       </div>
@@ -295,15 +301,15 @@ export function ScorePanel({
           </button>
           <button
             onClick={onRevert}
-            style={btnStyle(theme, "ghost", !canRevert)}
-            disabled={!canRevert}
+            style={btnStyle(theme, "ghost", !canRevert || locked)}
+            disabled={!canRevert || locked}
           >
             Revert
           </button>
         </div>
 
         {/* Exploration stats and tied-layout browser */}
-        {(explored > 0 || (!optimizing && bestLayouts.length > 1)) && (
+        {(explored > 0 || (!locked && bestLayouts.length > 1)) && (
           <div
             style={{
               padding: "8px 14px 0",
@@ -324,7 +330,7 @@ export function ScorePanel({
               </>
             )}
             {/* Prev/Next browser: shown after a run finds multiple tied layouts. */}
-            {!optimizing && bestLayouts.length > 1 && (
+            {!locked && bestLayouts.length > 1 && (
               <div
                 style={{
                   display: "flex",
@@ -379,7 +385,7 @@ export function ScorePanel({
             gap: 8,
           }}
         >
-          <button onClick={onImport} style={btnStyle(theme, "ghost")}>
+          <button onClick={onImport} style={btnStyle(theme, "ghost", locked)} disabled={locked}>
             Import
           </button>
           <button onClick={onExport} style={btnStyle(theme, "ghost")}>

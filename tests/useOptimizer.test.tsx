@@ -309,6 +309,68 @@ describe("run lifecycle", () => {
   });
 });
 
+describe("edit lock", () => {
+  it("is unlocked before any run", () => {
+    const { result } = renderOptimizer();
+    expect(result.current.locked).toBe(false);
+  });
+
+  it("locks while a run is in progress", () => {
+    const { result } = renderOptimizer();
+    act(() => result.current.onOptimize());
+    expect(result.current.locked).toBe(true);
+  });
+
+  it("stays locked after cancel until the worker's terminal snapshot lands", () => {
+    const { result } = renderOptimizer();
+    act(() => result.current.onOptimize());
+    act(() => result.current.onOptimize());
+    expect(result.current.optimizing).toBe(false);
+    expect(result.current.locked).toBe(true);
+
+    // A progress post already in flight when the pause was sent.
+    act(() => mock.callbacks.onProgress(makeProgress({ score: 1 })));
+    expect(result.current.locked).toBe(true);
+
+    act(() =>
+      mock.callbacks.onProgress(makeProgress({ done: true, bestLayouts: [basePlacements] })),
+    );
+    expect(result.current.locked).toBe(false);
+  });
+
+  it("unlocks when the worker reports an error after cancel", () => {
+    const { result } = renderOptimizer();
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    act(() => result.current.onOptimize());
+    act(() => result.current.onOptimize());
+    act(() => mock.callbacks.onError("boom"));
+    consoleError.mockRestore();
+    expect(result.current.locked).toBe(false);
+  });
+
+  it("does not re-sync the session while cancelling", () => {
+    const { result, rerender } = renderOptimizer();
+    act(() => result.current.onOptimize());
+    act(() => result.current.onOptimize());
+    rerender({
+      placements: [
+        { id: "p0", type: "a", x: 2, y: 0, rot: 0 },
+        { id: "p1", type: "b", x: 3, y: 0, rot: 0 },
+      ],
+      itemTypes,
+      gridW: 5,
+      gridH: 1,
+      disabledCells: new Set<string>(),
+    });
+    expect(mock.client.reseat).not.toHaveBeenCalled();
+
+    act(() =>
+      mock.callbacks.onProgress(makeProgress({ done: true, bestLayouts: [basePlacements] })),
+    );
+    expect(mock.client.reseat).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("tied-layout browsing", () => {
   const tied: Placement[][] = [
     [{ id: "p0", type: "a", x: 0, y: 0, rot: 0 }],

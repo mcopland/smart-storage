@@ -49,11 +49,16 @@ export function useOptimizer({
   onError?: (msg: string) => void;
 }): {
   optimizing: boolean;
+  // True while a run is active or a cancelled run has not yet delivered its
+  // terminal snapshot. Board edits must be blocked while locked: the worker's
+  // progress posts would overwrite them with its own placements.
+  locked: boolean;
   onOptimize: () => void;
   onPrevLayout: () => void;
   onNextLayout: () => void;
 } & OptimizerStats {
   const [optimizing, setOptimizing] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   const [explored, setExplored] = useState(0);
   const [stalled, setStalled] = useState(false);
   const [bestLayoutCount, setBestLayoutCount] = useState(0);
@@ -80,6 +85,7 @@ export function useOptimizer({
   const initializedRef = useRef(false);
   // Guard: don't reseat while a run is in progress (the worker is moving pieces).
   const optimizingRef = useRef(false);
+  const lockedRef = useRef(false);
 
   // Mirror the latest values after every commit. Declared before the
   // board-sync effect below so its reads of optimizingRef are fresh; all
@@ -91,6 +97,7 @@ export function useOptimizer({
     bestLayoutsRef.current = bestLayouts;
     layoutIndexRef.current = layoutIndex;
     optimizingRef.current = optimizing;
+    lockedRef.current = optimizing || cancelling;
   });
 
   // Create the persistent worker once; destroy on unmount.
@@ -105,6 +112,7 @@ export function useOptimizer({
         setProvablyOptimal(progress.provablyOptimal);
         if (progress.done) {
           setOptimizing(false);
+          setCancelling(false);
           if (progress.bestLayouts && progress.bestLayouts.length > 0) {
             setBestLayouts(progress.bestLayouts);
             setLayoutIndex(0);
@@ -115,6 +123,7 @@ export function useOptimizer({
         console.error(`Optimize failed: ${message}`);
         onErrorRef.current?.(`Optimize failed: ${message}`);
         setOptimizing(false);
+        setCancelling(false);
         // The worker's session may be poisoned (a failed init leaves none, a
         // failed reseat leaves a stale id set). Force a fresh init on the next
         // board sync rather than reseating a session we can no longer trust.
@@ -141,10 +150,10 @@ export function useOptimizer({
   useEffect(() => {
     const client = clientRef.current;
     if (!client || placements.length === 0) return;
-    // Skip while a run is in progress: the worker is driving placements,
-    // not the UI. The effect will re-fire once the run finishes (optimizing
-    // flips to false) and reseat to the final best layout then.
-    if (optimizingRef.current) return;
+    // Skip while a run is in progress or still winding down after a cancel:
+    // the worker is driving placements, not the UI. The effect re-fires once
+    // the lock lifts and reseats to the final best layout then.
+    if (lockedRef.current) return;
 
     const layout = {
       itemTypes,
@@ -170,7 +179,7 @@ export function useOptimizer({
       // Same composition, positions/rotations changed: keep visited set.
       client.reseat(layout);
     }
-  }, [sig, placements, itemTypes, gridW, gridH, disabledCells, optimizing]);
+  }, [sig, placements, itemTypes, gridW, gridH, disabledCells, optimizing, cancelling]);
 
   const onOptimize = () => {
     const client = clientRef.current;
@@ -179,11 +188,15 @@ export function useOptimizer({
     if (optimizing) {
       client.pause();
       setOptimizing(false);
+      setCancelling(true);
       return;
     }
     if (placements.length === 0) return;
 
     setOptimizing(true);
+    // A superseded cancelled run never posts its terminal snapshot; this run's
+    // own terminal message ends the lock instead.
+    setCancelling(false);
     setBestLayouts([]);
     setLayoutIndex(0);
     onStartRef.current();
@@ -208,6 +221,7 @@ export function useOptimizer({
 
   return {
     optimizing,
+    locked: optimizing || cancelling,
     onOptimize,
     onPrevLayout,
     onNextLayout,

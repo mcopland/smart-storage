@@ -11,6 +11,7 @@ export function useGlobalShortcuts({
   deleteSelection,
   selectedTypeId,
   onDeleteType,
+  locked,
 }: {
   draggingFromTray: TrayDrag | null;
   setDraggingFromTray: (update: (d: TrayDrag | null) => TrayDrag | null) => void;
@@ -18,11 +19,14 @@ export function useGlobalShortcuts({
   deleteSelection: () => void;
   selectedTypeId: string | null;
   onDeleteType: (typeId: string) => void;
+  // R and Delete edit the board; both are inert while the optimizer owns it.
+  locked: boolean;
 }): void {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as Element;
       if (target.tagName === "INPUT" || target.tagName === "TEXTAREA") return;
+      if (locked) return;
       if (e.key === "r" || e.key === "R") {
         e.preventDefault();
         if (draggingFromTray) {
@@ -48,5 +52,6 @@ export function useGlobalShortcuts({
     setDraggingFromTray,
     selectedTypeId,
     onDeleteType,
+    locked,
   ]);
 }
