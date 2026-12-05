@@ -33,8 +33,9 @@ const T_START: f64 = 3.0;
 const T_END: f64 = 0.05;
 
 /// Cap on visited-set size to bound memory (~8 MB at u64 with typical load
-/// factor). Once reached, the set is no longer updated but still consulted so
-/// already-seen layouts continue to be rejected.
+/// factor). Once reached, the set stops growing, so `explored` stops counting
+/// new connection classes; the walk itself is unaffected (revisits are always
+/// allowed).
 const MAX_VISITED: usize = 1_000_000;
 
 /// Maximum number of distinct tied-best layouts stored per session. Keeps
@@ -515,6 +516,9 @@ impl OptimizerSession {
     /// Update the current layout from an external source (e.g. a manual move in
     /// the UI), keeping the visited set intact. The new layout must have the same
     /// set of placement ids; returns an error otherwise.
+    ///
+    /// Atomic: every check runs before any session state changes, so a
+    /// rejected layout leaves the session exactly as it was and still usable.
     pub fn reseat(&mut self, layout: &Layout) -> Result<(), EngineError> {
         let by_id: std::collections::HashMap<&str, &Placement> = layout
             .placements
@@ -537,19 +541,33 @@ impl OptimizerSession {
             });
         }
 
-        // Rebuild occupancy from scratch.
-        self.occ.fill(None);
-        for (i, &pose) in new_cur.iter().enumerate() {
-            if !self.fits_at(i, &pose) {
+        // Every tracked id is present, so a longer layout carries placements
+        // the session would score but never move.
+        if layout.placements.len() != self.ids.len() {
+            return Err(EngineError::ReseatPlacementCount {
+                expected: self.ids.len(),
+                got: layout.placements.len(),
+            });
+        }
+
+        // Validate onto a scratch occupancy grid; `self.occ` is only replaced
+        // once the whole layout is known to be legal and scorable.
+        let mut occ = vec![None; self.occ.len()];
+        for (i, pose) in new_cur.iter().enumerate() {
+            if !self.fits_in(&occ, i, pose) {
                 return Err(EngineError::IllegalPlacement {
                     placement_id: self.ids[i].clone(),
                 });
             }
-            self.insert(i, &pose);
+            for &(dx, dy) in self.shape(i, pose) {
+                occ[self.cell_index(pose.x + dx, pose.y + dy)] = Some(i as u16);
+            }
         }
+        let new_score = calc_score(layout)?.total;
 
+        self.occ = occ;
         self.cur = new_cur;
-        self.cur_score = calc_score(layout)?.total;
+        self.cur_score = new_score;
 
         // Record the new position in the visited set (adjacency fp) and update
         // best/best_layouts (composition fp computed inside record_best).
@@ -818,6 +836,12 @@ impl OptimizerSession {
     }
 
     fn fits_at(&self, i: usize, pose: &Pose) -> bool {
+        self.fits_in(&self.occ, i, pose)
+    }
+
+    /// Whether item `i` at `pose` is in bounds, off disabled cells, and clear
+    /// of every item marked in `occ`.
+    fn fits_in(&self, occ: &[Option<u16>], i: usize, pose: &Pose) -> bool {
         self.shape(i, pose).iter().all(|&(dx, dy)| {
             let x = pose.x + dx;
             let y = pose.y + dy;
@@ -826,7 +850,7 @@ impl OptimizerSession {
                 && x < self.grid_w
                 && y < self.grid_h
                 && !self.disabled[self.cell_index(x, y)]
-                && self.occ[self.cell_index(x, y)].is_none()
+                && occ[self.cell_index(x, y)].is_none()
         })
     }
 
@@ -1310,6 +1334,86 @@ mod tests {
 
         session.step(1_000);
         assert_consistent(&session, &layout, "after post-reseat walk");
+    }
+
+    /// Occupancy rebuilt from scratch out of `cur`, for comparison with the
+    /// session's incrementally maintained `occ`.
+    fn occ_from_cur(session: &OptimizerSession) -> Vec<Option<u16>> {
+        let mut occ = vec![None; session.occ.len()];
+        for (i, pose) in session.cur.iter().enumerate() {
+            for &(dx, dy) in session.shape(i, pose) {
+                occ[((pose.y + dy) * session.grid_w + pose.x + dx) as usize] = Some(i as u16);
+            }
+        }
+        occ
+    }
+
+    #[test]
+    fn failed_reseat_leaves_session_untouched() {
+        let layout = fp_walk_layout();
+        let mut session = OptimizerSession::new(&layout, 7, 4_000).expect("session");
+        session.step(500);
+        let cur_before = session.cur.clone();
+        let score_before = session.cur_score;
+        let fp_before = session.cur_fp;
+
+        // p3 moved onto p0: both are dominoes of type "a", so they overlap.
+        // p1 (listed earlier) is moved first, so a reseat that mutates while
+        // validating would already have rewritten part of the occupancy.
+        let mut overlapping = layout.clone();
+        overlapping.placements[1].y += 1;
+        overlapping.placements[3].x = 0;
+        overlapping.placements[3].y = 0;
+        let err = session
+            .reseat(&overlapping)
+            .expect_err("an overlapping reseat layout must be rejected");
+        assert_eq!(
+            err,
+            EngineError::IllegalPlacement {
+                placement_id: "p3".to_string()
+            }
+        );
+
+        assert_eq!(session.cur, cur_before, "cur must be unchanged");
+        assert_eq!(
+            session.cur_score, score_before,
+            "cur_score must be unchanged"
+        );
+        assert_eq!(session.cur_fp, fp_before, "cur_fp must be unchanged");
+        assert_eq!(
+            session.occ,
+            occ_from_cur(&session),
+            "occupancy must still match cur after a failed reseat"
+        );
+
+        // The session must keep annealing on a consistent board.
+        session.step(1_000);
+        assert_eq!(session.occ, occ_from_cur(&session));
+    }
+
+    #[test]
+    fn reseat_rejects_extra_placements() {
+        let layout = fp_walk_layout();
+        let mut session = OptimizerSession::new(&layout, 7, 4_000).expect("session");
+        let mut extra = layout.clone();
+        extra.placements.push(Placement {
+            id: "p6".to_string(),
+            type_id: "c".to_string(),
+            x: 7,
+            y: 7,
+            rot: 0,
+        });
+        let err = session
+            .reseat(&extra)
+            .expect_err("a reseat layout with an untracked placement must be rejected");
+        assert_eq!(
+            err,
+            EngineError::ReseatPlacementCount {
+                expected: 6,
+                got: 7
+            }
+        );
+        assert_eq!(session.occ, occ_from_cur(&session));
     }
 
     #[test]

@@ -48,4 +48,15 @@ pub enum EngineError {
         /// The id the session expected to find.
         placement_id: String,
     },
+
+    /// A reseat layout has a different number of placements than the session
+    /// tracks; placements the session does not know would be scored but
+    /// never moved.
+    #[error("reseat layout has {got} placements but the session tracks {expected}")]
+    ReseatPlacementCount {
+        /// Placements the session tracks.
+        expected: usize,
+        /// Placements in the reseat layout.
+        got: usize,
+    },
 }
