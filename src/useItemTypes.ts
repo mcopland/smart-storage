@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState } from "react";
 import { ITEM_TYPES } from "./model/catalog";
-import { fits } from "./model/geometry";
+import { shapeChangeConflicts } from "./model/geometry";
 import type { Cell, ItemType, Placement } from "./model/types";
 import type { BoardActions } from "./useBoard";
 
@@ -50,11 +50,14 @@ export function useItemTypes({
 
   const onSaveShape = useCallback(
     (id: string, newCells: Cell[]) => {
-      const affected = placements.filter(p => p.type === id);
-      const others = placements.filter(p => p.type !== id);
-      const testTypesById = { ...typeById, [id]: { ...typeById[id], cells: newCells } };
-      const conflicts = affected.filter(
-        p => !fits(p, others, gridW, gridH, p.id, disabledCells, testTypesById),
+      const conflicts = shapeChangeConflicts(
+        id,
+        newCells,
+        placements,
+        gridW,
+        gridH,
+        disabledCells,
+        typeById,
       );
       if (conflicts.length > 0) {
         setShapeConflict({ typeId: id, newCells, conflicts, itemType: typeById[id] });

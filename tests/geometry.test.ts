@@ -7,6 +7,7 @@ import {
   getTypeSize,
   resizeFit,
   rotateCells,
+  shapeChangeConflicts,
 } from "../src/model/geometry";
 import type { ItemTypeCore, Placement } from "../src/model/types";
 import fitsFixture from "./fixtures/fits.json";
@@ -194,5 +195,86 @@ describe("findFirstFit", () => {
   it("returns null when every cell is disabled", () => {
     const disabled = new Set(["0,0", "1,0", "0,1", "1,1"]);
     expect(findFirstFit("dot", "x6", [], 2, 2, disabled, typesById)).toBeNull();
+  });
+});
+
+describe("shapeChangeConflicts", () => {
+  const domino: ItemTypeCore = {
+    id: "d",
+    tags: [],
+    synergies: [],
+    cells: [
+      [0, 0],
+      [1, 0],
+    ],
+  };
+  const single: ItemTypeCore = { id: "s", tags: [], synergies: [], cells: [[0, 0]] };
+  const tromino: [number, number][] = [
+    [0, 0],
+    [1, 0],
+    [2, 0],
+  ];
+
+  it("reports a same-type overlap the new shape would create", () => {
+    // Two dominoes side by side; growing them to trominoes makes the first
+    // cover the second's origin cell.
+    const placements: Placement[] = [
+      { id: "a", type: "d", x: 0, y: 0, rot: 0 },
+      { id: "b", type: "d", x: 2, y: 0, rot: 0 },
+    ];
+    const conflicts = shapeChangeConflicts(
+      "d",
+      tromino,
+      placements,
+      10,
+      1,
+      new Set(),
+      byId([domino]),
+    );
+    expect(conflicts.map(p => p.id)).toEqual(["b"]);
+  });
+
+  it("reports an overlap with a placement of another type", () => {
+    const placements: Placement[] = [
+      { id: "a", type: "d", x: 0, y: 0, rot: 0 },
+      { id: "x", type: "s", x: 2, y: 0, rot: 0 },
+    ];
+    const conflicts = shapeChangeConflicts(
+      "d",
+      tromino,
+      placements,
+      10,
+      1,
+      new Set(),
+      byId([domino, single]),
+    );
+    expect(conflicts.map(p => p.id)).toEqual(["a"]);
+  });
+
+  it("reports placements pushed out of bounds or onto disabled cells", () => {
+    const placements: Placement[] = [
+      { id: "a", type: "d", x: 0, y: 0, rot: 0 },
+      { id: "b", type: "d", x: 4, y: 1, rot: 0 },
+    ];
+    const conflicts = shapeChangeConflicts(
+      "d",
+      tromino,
+      placements,
+      6,
+      2,
+      new Set(["2,0"]),
+      byId([domino]),
+    );
+    expect(conflicts.map(p => p.id)).toEqual(["a", "b"]);
+  });
+
+  it("returns no conflicts when every reshaped placement still fits", () => {
+    const placements: Placement[] = [
+      { id: "a", type: "d", x: 0, y: 0, rot: 0 },
+      { id: "b", type: "d", x: 3, y: 0, rot: 0 },
+    ];
+    expect(
+      shapeChangeConflicts("d", tromino, placements, 10, 1, new Set(), byId([domino])),
+    ).toEqual([]);
   });
 });

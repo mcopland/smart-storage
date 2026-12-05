@@ -87,6 +87,40 @@ export function fits(
   return cellsFitIn(cells, occupied, gridW, gridH, disabledCells);
 }
 
+// Placements of `typeId` that would no longer fit if the type's shape became
+// `newCells`. Reshaped placements are checked in order against every other
+// placement and against the reshaped ones already accepted, so two items of
+// the same type that would overlap each other are caught (the later one is
+// reported). Removing the returned placements leaves a legal board.
+export function shapeChangeConflicts(
+  typeId: string,
+  newCells: Cell[],
+  placements: Placement[],
+  gridW: number,
+  gridH: number,
+  disabledCells: Set<string> | null | undefined,
+  typesById: TypesById,
+): Placement[] {
+  const base = typesById[typeId];
+  if (!base) throw new Error(`shapeChangeConflicts: unknown item type "${typeId}"`);
+  const reshaped: TypesById = { ...typesById, [typeId]: { ...base, cells: newCells } };
+  const occupied = occupiedKeys(
+    placements.filter(p => p.type !== typeId),
+    reshaped,
+  );
+  const conflicts: Placement[] = [];
+  for (const p of placements) {
+    if (p.type !== typeId) continue;
+    const cells = cellsOf(p, reshaped);
+    if (cellsFitIn(cells, occupied, gridW, gridH, disabledCells)) {
+      for (const [cx, cy] of cells) occupied.add(`${cx},${cy}`);
+    } else {
+      conflicts.push(p);
+    }
+  }
+  return conflicts;
+}
+
 // Scan row-major, trying all four rotations per cell. Builds occupancy once
 // and pre-rotates the type's cells rather than re-deriving them every iteration.
 export function findFirstFit(
