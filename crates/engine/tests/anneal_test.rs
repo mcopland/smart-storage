@@ -280,3 +280,62 @@ fn reseat_rejects_wrong_composition() {
         }
     );
 }
+
+/// Iterations per second over a fixed seed, for before/after comparisons of
+/// hot-loop changes. Ignored by default (timing is meaningless in debug
+/// builds); run with
+/// `cargo test --release --test anneal_test -- --ignored --nocapture throughput`.
+#[test]
+#[ignore]
+fn throughput() {
+    const ITERS: u64 = 3_000_000;
+    // score-default tiled 2x2 onto a 20x20 grid: a larger board, legal by
+    // construction.
+    let mut tiled = load_layout("score-default.json");
+    let base = tiled.placements.clone();
+    tiled.placements = [(0, 0), (10, 0), (0, 10), (10, 10)]
+        .into_iter()
+        .enumerate()
+        .flat_map(|(k, (ox, oy))| {
+            base.iter().map(move |p| engine::model::Placement {
+                id: format!("{}-{k}", p.id),
+                x: p.x + ox,
+                y: p.y + oy,
+                ..p.clone()
+            })
+        })
+        .collect();
+    tiled.grid_w = 20;
+    tiled.grid_h = 20;
+    let cases = [
+        ("score-default.json", load_layout("score-default.json")),
+        ("score-negative.json", load_layout("score-negative.json")),
+        ("score-default tiled 2x2", tiled),
+    ];
+    for (name, layout) in cases {
+        let mut session = OptimizerSession::new(&layout, 42, 200_000).expect("session");
+        let start = std::time::Instant::now();
+        let mut done_iters: u64 = 0;
+        let mut optimal = false;
+        while done_iters < ITERS {
+            let before = session.step(0).iters_done;
+            let p = session.step(5_000);
+            done_iters += u64::from(p.iters_done - before);
+            if p.provably_optimal {
+                optimal = true;
+                break;
+            }
+            if p.done {
+                session.restart_run();
+            }
+        }
+        let secs = start.elapsed().as_secs_f64();
+        let p = session.step(0);
+        println!(
+            "{name}: {done_iters} iters in {secs:.3}s = {:.2} M iters/s (score {}, explored {}, optimal {optimal})",
+            done_iters as f64 / secs / 1e6,
+            p.score,
+            p.explored
+        );
+    }
+}

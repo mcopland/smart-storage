@@ -20,6 +20,7 @@
 //! after a manual move) while also preserving the visited set.
 
 use std::collections::{HashMap, HashSet};
+use std::hash::{BuildHasherDefault, Hasher};
 
 use rand::rngs::SmallRng;
 use rand::{Rng, SeedableRng};
@@ -69,6 +70,33 @@ pub struct Progress {
     pub provably_optimal: bool,
 }
 
+/// Pass-through hasher for sets keyed by fingerprints that are already
+/// splitmix64 / FNV outputs. Re-hashing them with SipHash would only cost time:
+/// the keys are uniformly mixed, so their low bits index buckets well as is.
+#[derive(Default)]
+struct FingerprintHasher(u64);
+
+impl Hasher for FingerprintHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        // Only u64 keys are ever hashed (via write_u64); fold anything else
+        // FNV-style so the hasher stays correct if that changes.
+        for &b in bytes {
+            self.0 = (self.0 ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+
+    fn write_u64(&mut self, n: u64) {
+        self.0 = n;
+    }
+}
+
+/// Set of 64-bit layout fingerprints, hashed by identity.
+type FingerprintSet = HashSet<u64, BuildHasherDefault<FingerprintHasher>>;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Pose {
     x: i32,
@@ -108,7 +136,7 @@ pub struct OptimizerSession {
     total_iters: u32,
     since_improve: u32,
     /// Layouts evaluated across all runs in this session.
-    visited: HashSet<u64>,
+    visited: FingerprintSet,
     /// New layouts found in the current run; used to detect stalls.
     run_visited_count: u32,
     /// All distinct pose-sets that tie the current best score, capped at
@@ -116,7 +144,15 @@ pub struct OptimizerSession {
     /// score is found.
     best_layouts: Vec<Vec<Pose>>,
     /// Fingerprints of every entry in `best_layouts` for O(1) dedup.
-    best_fps: HashSet<u64>,
+    best_fps: FingerprintSet,
+    /// Adjacency fingerprints already examined at the current best score.
+    /// The composition fingerprint is a function of the adjacency multiset,
+    /// so a repeat here cannot add a new `best_layouts` entry and the
+    /// full-board `composition_fp` scan is skipped. Cleared with `best_fps`.
+    best_adj_fps: FingerprintSet,
+    /// Reused neighbor buffer for `edge_stats`, which runs several times per
+    /// iteration; avoids a heap allocation per call.
+    edge_scratch: Vec<u16>,
     /// Adjacency fingerprint of `cur`, maintained incrementally by the move
     /// proposals (commutative sum of pair hashes; see [`adjacency_fp`]).
     cur_fp: u64,
@@ -408,10 +444,12 @@ impl OptimizerSession {
             iter: 0,
             total_iters,
             since_improve: 0,
-            visited: HashSet::new(),
+            visited: FingerprintSet::default(),
             run_visited_count: 0,
             best_layouts: Vec::new(),
-            best_fps: HashSet::new(),
+            best_fps: FingerprintSet::default(),
+            best_adj_fps: FingerprintSet::default(),
+            edge_scratch: Vec::with_capacity(16),
             cur_fp: 0,
         };
         session.best_score = session.cur_score;
@@ -439,6 +477,7 @@ impl OptimizerSession {
         );
         session.best_layouts.push(session.cur.clone());
         session.best_fps.insert(cfp);
+        session.best_adj_fps.insert(session.cur_fp);
 
         Ok(session)
     }
@@ -676,8 +715,7 @@ impl OptimizerSession {
         // Count the proposed layout if it has not been seen before.
         // Revisiting a known layout is allowed; only Metropolis decides acceptance.
         let fp = self.cur_fp.wrapping_sub(before_fp).wrapping_add(after_fp);
-        if !self.visited.contains(&fp) && self.visited.len() < MAX_VISITED {
-            self.visited.insert(fp);
+        if self.visited.len() < MAX_VISITED && self.visited.insert(fp) {
             self.run_visited_count += 1;
         }
 
@@ -741,8 +779,7 @@ impl OptimizerSession {
             .wrapping_sub(before_b_fp)
             .wrapping_add(after_a_fp)
             .wrapping_add(after_b_fp);
-        if !self.visited.contains(&fp) && self.visited.len() < MAX_VISITED {
-            self.visited.insert(fp);
+        if self.visited.len() < MAX_VISITED && self.visited.insert(fp) {
             self.run_visited_count += 1;
         }
 
@@ -780,15 +817,25 @@ impl OptimizerSession {
         if self.cur_score < self.best_score {
             return;
         }
+        if self.cur_score == self.best_score
+            && (self.best_layouts.len() >= MAX_BEST_LAYOUTS
+                || !self.best_adj_fps.insert(self.cur_fp))
+        {
+            // A tie that cannot add an entry: the browser is full, or this
+            // adjacency class (hence its composition) was already examined.
+            return;
+        }
         let fp = composition_fp(&self.cur, &self.item_type, &self.rotations, &self.syn_dir);
         if self.cur_score > self.best_score {
             self.best_score = self.cur_score;
             self.best.copy_from_slice(&self.cur);
             self.best_layouts.clear();
             self.best_fps.clear();
+            self.best_adj_fps.clear();
             self.best_layouts.push(self.cur.to_vec());
             self.best_fps.insert(fp);
-        } else if !self.best_fps.contains(&fp) && self.best_layouts.len() < MAX_BEST_LAYOUTS {
+            self.best_adj_fps.insert(self.cur_fp);
+        } else if !self.best_fps.contains(&fp) {
             // Ties the best (the guard above excluded below-best): collect
             // one representative per distinct composition profile.
             self.best_layouts.push(self.cur.to_vec());
@@ -882,8 +929,9 @@ impl OptimizerSession {
     /// `pose`, and not currently on the grid) and every distinct adjacent
     /// item. The hash sum is the item's contribution to the layout's
     /// adjacency fingerprint, so proposals can update `cur_fp` incrementally.
-    fn edge_stats(&self, i: usize, pose: &Pose) -> (i32, u64) {
-        let mut seen: Vec<u16> = Vec::with_capacity(8);
+    fn edge_stats(&mut self, i: usize, pose: &Pose) -> (i32, u64) {
+        let mut seen = std::mem::take(&mut self.edge_scratch);
+        seen.clear();
         let mut sum = 0;
         let mut fp = 0u64;
         let ti = self.item_type[i];
@@ -904,6 +952,7 @@ impl OptimizerSession {
                 }
             }
         }
+        self.edge_scratch = seen;
         (sum, fp)
     }
 
