@@ -178,7 +178,8 @@ export function Tray({
                     : "rgba(94,234,212,0.06)"
                   : cellBg,
                 padding: "8px 10px 18px",
-                cursor: disabled ? "pointer" : "grab",
+                // Locked tiles can still be clicked to select, but not dragged.
+                cursor: disabled || locked ? "pointer" : "grab",
                 opacity: disabled ? 0.5 : 1,
                 touchAction: "none",
                 transition: "border-color 120ms, box-shadow 120ms, background 120ms, opacity 120ms",
@@ -242,13 +243,15 @@ export function Tray({
               background: "transparent",
               color: isWarm ? "rgba(60,50,40,0.55)" : "rgba(255,255,255,0.45)",
               font: "300 28px/1 Inter, sans-serif",
-              cursor: "pointer",
+              cursor: locked ? "not-allowed" : "pointer",
+              opacity: locked ? 0.4 : 1,
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
               transition: "border-color 120ms, color 120ms",
             }}
             onPointerEnter={e => {
+              if (locked) return;
               e.currentTarget.style.borderColor = ACCENT;
               e.currentTarget.style.color = ACCENT;
             }}
