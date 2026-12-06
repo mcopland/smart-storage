@@ -138,7 +138,10 @@ export function GridSurface({
   };
 
   const onSurfacePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (locked) return;
+    if (locked) {
+      drag.cancelGesture();
+      return;
+    }
     if (draggingFromTray) {
       const { x, y } = cellAt(e.clientX, e.clientY);
       moveGhostTo(x, y);
@@ -148,7 +151,10 @@ export function GridSurface({
   };
 
   const onSurfacePointerUp = () => {
-    if (locked) return;
+    if (locked) {
+      drag.cancelGesture();
+      return;
+    }
     if (draggingFromTray) {
       const drop = dropGhost();
       if (drop) {
@@ -173,6 +179,8 @@ export function GridSurface({
       onPointerDown={onSurfacePointerDown}
       onPointerMove={onSurfacePointerMove}
       onPointerUp={onSurfacePointerUp}
+      onPointerCancel={drag.cancelGesture}
+      onLostPointerCapture={drag.cancelGesture}
       onPointerLeave={() => {
         if (draggingFromTray) clearGhost();
       }}

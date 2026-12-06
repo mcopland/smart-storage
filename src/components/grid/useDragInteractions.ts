@@ -77,6 +77,7 @@ export function useDragInteractions({
   onSurfacePointerDown: (e: React.PointerEvent<HTMLDivElement>) => void;
   onSurfacePointerMove: (e: React.PointerEvent<HTMLDivElement>) => void;
   onSurfacePointerUp: () => void;
+  cancelGesture: () => void;
 } {
   const dragState = useRef<DragState | null>(null);
   const [marquee, setMarquee] = useState<Marquee | null>(null);
@@ -147,8 +148,21 @@ export function useDragInteractions({
     if (!e.shiftKey) setSelectedIds([]);
   };
 
+  // Abandon any in-progress move or marquee without committing anything more.
+  const cancelGesture = () => {
+    dragState.current = null;
+    setMarquee(null);
+  };
+
   const onSurfacePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!dragState.current) return;
+    // No button held: the pointerup was lost (cancelled, swallowed while the
+    // board was locked, or released outside capture). Without this the next
+    // hover would keep dragging with a stale occupancy snapshot.
+    if (e.buttons === 0) {
+      cancelGesture();
+      return;
+    }
     if (dragState.current.kind === "marquee") {
       const { px, py } = cellAt(e.clientX, e.clientY);
       const m = { x0: dragState.current.startPx, y0: dragState.current.startPy, x1: px, y1: py };
@@ -242,5 +256,6 @@ export function useDragInteractions({
     onSurfacePointerDown,
     onSurfacePointerMove,
     onSurfacePointerUp,
+    cancelGesture,
   };
 }
