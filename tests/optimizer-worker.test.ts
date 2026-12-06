@@ -163,6 +163,29 @@ describe("optimizer worker protocol", () => {
     expect(h.errors).toEqual([]);
   });
 
+  it("pause lands mid-run with a zero chunk delay", async () => {
+    const h = createHarness();
+    // Never certifies and won't stall quickly, so only the pause can end it.
+    const spread = clusterLayout(
+      6,
+      6,
+      Array.from({ length: 6 }, (_, i): [number, number] => [i, 0]),
+    );
+    client.init(spread, 3, 1_000_000);
+    // Zero delay takes the clamp-free yield path; the pause message must
+    // still interleave between chunks.
+    client.run(50, 0);
+
+    await h.nextProgress();
+    client.pause();
+
+    const terminal = await h.terminal;
+    expect(terminal.done).toBe(true);
+    expect(terminal.bestLayouts).toBeDefined();
+    expect(h.progresses.filter(p => p.done)).toEqual([terminal]);
+    expect(h.errors).toEqual([]);
+  });
+
   it("posts an error for an invalid init layout and stays alive for a valid one", async () => {
     const h = createHarness();
     // Establish a healthy session first: a failed init must free it cleanly,

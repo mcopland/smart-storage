@@ -85,6 +85,10 @@ export function useOptimizer({
   const initializedRef = useRef(false);
   // Guard: don't reseat while a run is in progress (the worker is moving pieces).
   const optimizingRef = useRef(false);
+  // Best score last applied to the board in the current run; null until the
+  // run's first post. The session's best layout only changes when its score
+  // strictly improves, so an equal score means identical placements.
+  const appliedScoreRef = useRef<number | null>(null);
   const lockedRef = useRef(false);
 
   // Mirror the latest values after every commit. Declared before the
@@ -104,7 +108,10 @@ export function useOptimizer({
   useEffect(() => {
     const client = createOptimizerClient(
       progress => {
-        onProgressRef.current(progress.placements);
+        if (progress.done || progress.score !== appliedScoreRef.current) {
+          appliedScoreRef.current = progress.score;
+          onProgressRef.current(progress.placements);
+        }
         setExplored(progress.explored);
         setStalled(progress.stalled);
         setBestLayoutCount(progress.bestLayoutCount);
@@ -194,6 +201,7 @@ export function useOptimizer({
     if (placements.length === 0) return;
 
     setOptimizing(true);
+    appliedScoreRef.current = null;
     // A superseded cancelled run never posts its terminal snapshot; this run's
     // own terminal message ends the lock instead.
     setCancelling(false);

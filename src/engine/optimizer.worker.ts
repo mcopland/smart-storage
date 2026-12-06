@@ -27,6 +27,46 @@ const RUN_TIME_CAP_MS = 60_000;
 // bound only by compute time, so posts must be paced separately.
 const PROGRESS_MIN_INTERVAL_MS = 33;
 
+// Adaptive chunk sizing: after the first chunk (which runs exactly the
+// requested size), each chunk is resized toward this much compute, so per-step
+// overhead stays small on fast machines and pause latency stays bounded on
+// slow ones. Growth or shrink is capped at 2x per chunk to damp timer noise.
+const TARGET_CHUNK_MS = 8;
+const MAX_CHUNK_ITERS = 200_000;
+const MIN_CHUNK_ITERS = 1_000;
+
+function nextChunkIters(current: number, elapsedMs: number, floor: number): number {
+  const scaled = elapsedMs > 0 ? Math.round((current * TARGET_CHUNK_MS) / elapsedMs) : current * 2;
+  const damped = Math.min(current * 2, Math.max(Math.floor(current / 2), scaled));
+  return Math.min(MAX_CHUNK_ITERS, Math.max(floor, damped));
+}
+
+// Yield to the event loop so queued messages (pause, a superseding run) are
+// handled between chunks. setTimeout(0) is clamped to >= 4 ms once timers
+// nest five deep, which would idle the worker for most of every chunk; a
+// MessageChannel round trip is not clamped, and its message joins the same
+// FIFO task queue as incoming worker messages, so a pause still lands.
+function makeYield(delayMs: number): { yieldNow: () => Promise<void>; close: () => void } {
+  if (delayMs > 0) {
+    return {
+      yieldNow: () => new Promise<void>(resolve => setTimeout(resolve, delayMs)),
+      close: () => {},
+    };
+  }
+  const channel = new MessageChannel();
+  return {
+    yieldNow: () =>
+      new Promise<void>(resolve => {
+        channel.port1.onmessage = () => resolve();
+        channel.port2.postMessage(null);
+      }),
+    close: () => {
+      channel.port1.close();
+      channel.port2.close();
+    },
+  };
+}
+
 let session: OptimizerSession | null = null;
 let running = false;
 
@@ -88,40 +128,48 @@ self.onmessage = async (e: MessageEvent<WorkerIncoming>) => {
       const myGeneration = ++generation;
       running = true;
       session.restart_run();
-      const { chunkIters, chunkDelayMs } = msg;
+      const { chunkDelayMs } = msg;
+      let chunkIters = msg.chunkIters;
+      const minChunk = Math.min(msg.chunkIters, MIN_CHUNK_ITERS);
+      const { yieldNow, close } = makeYield(chunkDelayMs);
       const startMs = Date.now();
       let lastProgressMs = 0;
       let sentTerminal = false;
 
-      while (running && myGeneration === generation) {
-        const progress = session.step(chunkIters);
-        const elapsed = Date.now() - startMs;
+      try {
+        while (running && myGeneration === generation) {
+          const chunkStart = performance.now();
+          const progress = session.step(chunkIters);
+          chunkIters = nextChunkIters(chunkIters, performance.now() - chunkStart, minChunk);
+          const elapsed = Date.now() - startMs;
 
-        if (progress.done) {
-          const shouldStop =
-            progress.stalled || elapsed >= RUN_TIME_CAP_MS || progress.provablyOptimal;
-          if (shouldStop) {
-            // Natural terminal stop: include all tied-best layouts.
-            postMessage({
-              type: "progress",
-              ...progress,
-              bestLayouts: session.best_layouts(),
-            } satisfies WorkerOutgoing);
-            sentTerminal = true;
-            running = false;
-            break;
+          if (progress.done) {
+            const shouldStop =
+              progress.stalled || elapsed >= RUN_TIME_CAP_MS || progress.provablyOptimal;
+            if (shouldStop) {
+              // Natural terminal stop: include all tied-best layouts.
+              postMessage({
+                type: "progress",
+                ...progress,
+                bestLayouts: session.best_layouts(),
+              } satisfies WorkerOutgoing);
+              sentTerminal = true;
+              running = false;
+              break;
+            }
+            // Budget exhausted but still exploring: restart and keep going.
+            // Force done: false so the main thread doesn't flip optimizing off.
+            session.restart_run();
+            postMessage({ type: "progress", ...progress, done: false } satisfies WorkerOutgoing);
+          } else if (Date.now() - lastProgressMs >= PROGRESS_MIN_INTERVAL_MS) {
+            lastProgressMs = Date.now();
+            postMessage({ type: "progress", ...progress } satisfies WorkerOutgoing);
           }
-          // Budget exhausted but still exploring: restart and keep going.
-          // Force done: false so the main thread doesn't flip optimizing off.
-          session.restart_run();
-          postMessage({ type: "progress", ...progress, done: false } satisfies WorkerOutgoing);
-        } else if (Date.now() - lastProgressMs >= PROGRESS_MIN_INTERVAL_MS) {
-          lastProgressMs = Date.now();
-          postMessage({ type: "progress", ...progress } satisfies WorkerOutgoing);
-        }
 
-        // Yield to the event loop so `pause` messages can be processed between chunks.
-        await new Promise<void>(resolve => setTimeout(resolve, chunkDelayMs));
+          await yieldNow();
+        }
+      } finally {
+        close();
       }
 
       // Paused externally: send a terminal snapshot with bestLayouts so the

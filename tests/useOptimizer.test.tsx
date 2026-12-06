@@ -261,6 +261,43 @@ describe("run lifecycle", () => {
     expect(result.current.optimizing).toBe(true);
   });
 
+  it("applies a progress post only when the best score changes", () => {
+    const { result, onProgress } = renderOptimizer();
+    act(() => result.current.onOptimize());
+    // The run's first post is always applied: the session's best may differ
+    // from the board if the board was edited after an earlier run.
+    act(() => mock.callbacks.onProgress(makeProgress({ score: 1, explored: 10 })));
+    // Same score means the same best layout: re-applying would only re-render.
+    act(() => mock.callbacks.onProgress(makeProgress({ score: 1, explored: 20 })));
+    expect(onProgress).toHaveBeenCalledTimes(1);
+    // Stats still update from every post.
+    expect(result.current.explored).toBe(20);
+
+    act(() => mock.callbacks.onProgress(makeProgress({ score: 2 })));
+    expect(onProgress).toHaveBeenCalledTimes(2);
+    // The terminal snapshot is always applied.
+    act(() =>
+      mock.callbacks.onProgress(
+        makeProgress({ score: 2, done: true, bestLayouts: [basePlacements] }),
+      ),
+    );
+    expect(onProgress).toHaveBeenCalledTimes(3);
+  });
+
+  it("applies the first post of each new run even at an unchanged score", () => {
+    const { result, onProgress } = renderOptimizer();
+    act(() => result.current.onOptimize());
+    act(() =>
+      mock.callbacks.onProgress(
+        makeProgress({ score: 1, done: true, bestLayouts: [basePlacements] }),
+      ),
+    );
+    onProgress.mockClear();
+    act(() => result.current.onOptimize());
+    act(() => mock.callbacks.onProgress(makeProgress({ score: 1 })));
+    expect(onProgress).toHaveBeenCalledTimes(1);
+  });
+
   it("onOptimize while running pauses instead", () => {
     const { result } = renderOptimizer();
     act(() => result.current.onOptimize());
