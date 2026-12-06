@@ -1,4 +1,4 @@
-import { useMemo, useReducer } from "react";
+import { useReducer, useState } from "react";
 import type { Inventory, Placement } from "./model/types";
 
 export interface BoardState {
@@ -106,20 +106,18 @@ export function useBoard(initial: BoardState): [BoardState, BoardActions] {
 
   // dispatch is stable, so the actions object is built once; callers list it
   // as a hook dependency and rely on its identity not changing per render.
-  const actions = useMemo<BoardActions>(
-    () => ({
-      setPlacements: placements => dispatch({ type: "setPlacements", placements }),
-      setInventory: inventory => dispatch({ type: "setInventory", inventory }),
-      addPlacement: placement => dispatch({ type: "addPlacement", placement }),
-      placeAll: (placements, inventory) => dispatch({ type: "placeAll", placements, inventory }),
-      removePlacements: ids => dispatch({ type: "removePlacements", ids }),
-      setStock: (typeId, n) => dispatch({ type: "setStock", typeId, n }),
-      addStock: (typeId, count) => dispatch({ type: "addStock", typeId, count }),
-      removeType: typeId => dispatch({ type: "removeType", typeId }),
-      applyBoard: patch => dispatch({ type: "applyBoard", ...patch }),
-    }),
-    [],
-  );
+  // A lazy useState initializer guarantees that; useMemo's cache may be dropped.
+  const [actions] = useState<BoardActions>(() => ({
+    setPlacements: placements => dispatch({ type: "setPlacements", placements }),
+    setInventory: inventory => dispatch({ type: "setInventory", inventory }),
+    addPlacement: placement => dispatch({ type: "addPlacement", placement }),
+    placeAll: (placements, inventory) => dispatch({ type: "placeAll", placements, inventory }),
+    removePlacements: ids => dispatch({ type: "removePlacements", ids }),
+    setStock: (typeId, n) => dispatch({ type: "setStock", typeId, n }),
+    addStock: (typeId, count) => dispatch({ type: "addStock", typeId, count }),
+    removeType: typeId => dispatch({ type: "removeType", typeId }),
+    applyBoard: patch => dispatch({ type: "applyBoard", ...patch }),
+  }));
 
   return [state, actions];
 }
