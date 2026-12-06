@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { fits, getDims } from "../../model/geometry";
+import { getDims, groupMoveFits, occupiedKeys } from "../../model/geometry";
 import type { Placement, TypesById } from "../../model/types";
 
 export interface Marquee {
@@ -14,6 +14,11 @@ type DragState =
       kind: "move";
       ids: string[];
       origPositions: Record<string, { x: number; y: number }>;
+      // The moving pieces at their drag-start positions, and the cells of
+      // every other piece. Nothing but the group moves during a drag, so the
+      // stationary occupancy is built once instead of on every frame.
+      moving: Placement[];
+      stationaryOccupied: Set<string>;
       startPx: number;
       startPy: number;
       pointerId: number;
@@ -95,6 +100,11 @@ export function useDragInteractions({
       kind: "move",
       ids: idsToMove,
       origPositions: Object.fromEntries(moving.map(q => [q.id, { x: q.x, y: q.y }])),
+      moving,
+      stationaryOccupied: occupiedKeys(
+        placements.filter(q => !idsToMove.includes(q.id)),
+        typesById,
+      ),
       startPx,
       startPy,
       pointerId: e.pointerId,
@@ -164,7 +174,8 @@ export function useDragInteractions({
       return;
     }
     if (dragState.current.kind === "move") {
-      const { startPx, startPy, ids, origPositions, lastDx, lastDy } = dragState.current;
+      const { startPx, startPy, ids, origPositions, moving, stationaryOccupied, lastDx, lastDy } =
+        dragState.current;
       const { px, py } = cellAt(e.clientX, e.clientY);
       const dx = Math.round((px - startPx) / (cell + gap));
       const dy = Math.round((py - startPy) / (cell + gap));
@@ -174,24 +185,28 @@ export function useDragInteractions({
       // useOptimizer's sync effect, post a worker reseat per pointermove.
       if (dx === lastDx && dy === lastDy) return;
       dragState.current.moved = true;
-      const proposed = placements.map(p => {
-        if (!ids.includes(p.id)) return p;
-        const orig = origPositions[p.id];
-        return { ...p, x: orig.x + dx, y: orig.y + dy };
-      });
-      // Each moving piece is validated against every other proposed piece;
-      // fits() with ignoreId excludes exactly the piece under test.
-      const movingIds = new Set(ids);
-      const ok = proposed.every(
-        p =>
-          !movingIds.has(p.id) || fits(p, proposed, gridW, gridH, p.id, disabledCells, typesById),
+      const ok = groupMoveFits(
+        moving,
+        dx,
+        dy,
+        stationaryOccupied,
+        gridW,
+        gridH,
+        disabledCells,
+        typesById,
       );
       // Only a committed frame advances the step, so a rejected one is retried
       // if the pointer stays put.
       if (ok) {
         dragState.current.lastDx = dx;
         dragState.current.lastDy = dy;
-        setPlacements(proposed);
+        setPlacements(
+          placements.map(p => {
+            if (!ids.includes(p.id)) return p;
+            const orig = origPositions[p.id];
+            return { ...p, x: orig.x + dx, y: orig.y + dy };
+          }),
+        );
       }
     }
   };

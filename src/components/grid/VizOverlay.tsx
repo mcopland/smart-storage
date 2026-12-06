@@ -50,18 +50,25 @@ export function VizOverlay({
     || (highlightedTypeId != null
       && (pair.a.type === highlightedTypeId || pair.b.type === highlightedTypeId));
 
-  // Get the center of the glyph cell (gap-aware, matching the rendered glyph box)
-  const glyphCenter = (p: Placement) => {
-    const shapeCells = getShapeCells(p, typesById);
-    const [gx, gy] = pickGlyphCell(shapeCells);
-    const set = new Set(shapeCells.map(([x, y]) => `${x},${y}`));
-    const has = (x: number, y: number) => set.has(`${x},${y}`);
-    const gb = glyphBox(gx, gy, has, cell, gap);
-    return {
-      x: p.x * (cell + gap) + gb.left + gb.width / 2,
-      y: p.y * (cell + gap) + gb.top + gb.height / 2,
-    };
-  };
+  // Center of each placement's glyph cell (gap-aware, matching the rendered
+  // glyph box), computed once per placement rather than per edge endpoint.
+  const centers = useMemo(() => {
+    const out = new Map<string, { x: number; y: number }>();
+    for (const p of placements) {
+      const shapeCells = getShapeCells(p, typesById);
+      const [gx, gy] = pickGlyphCell(shapeCells);
+      const set = new Set(shapeCells.map(([x, y]) => `${x},${y}`));
+      const has = (x: number, y: number) => set.has(`${x},${y}`);
+      const gb = glyphBox(gx, gy, has, cell, gap);
+      out.set(p.id, {
+        x: p.x * (cell + gap) + gb.left + gb.width / 2,
+        y: p.y * (cell + gap) + gb.top + gb.height / 2,
+      });
+    }
+    return out;
+  }, [placements, typesById, cell, gap]);
+  // Every pair endpoint comes from `placements`, so the lookup always hits.
+  const glyphCenter = (p: Placement) => centers.get(p.id)!;
 
   // Adjacency and per-pair deltas come straight from the engine's score
   // breakdown: each adjacent pair appears in both items' neighbor lists, and

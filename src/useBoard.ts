@@ -1,4 +1,4 @@
-import { useCallback, useReducer } from "react";
+import { useMemo, useReducer } from "react";
 import type { Inventory, Placement } from "./model/types";
 
 export interface BoardState {
@@ -104,43 +104,22 @@ export interface BoardActions {
 export function useBoard(initial: BoardState): [BoardState, BoardActions] {
   const [state, dispatch] = useReducer(boardReducer, initial);
 
-  const actions: BoardActions = {
-    setPlacements: useCallback(
-      (placements: Placement[]) => dispatch({ type: "setPlacements", placements }),
-      [],
-    ),
-    setInventory: useCallback(
-      (inventory: Inventory) => dispatch({ type: "setInventory", inventory }),
-      [],
-    ),
-    addPlacement: useCallback(
-      (placement: Placement) => dispatch({ type: "addPlacement", placement }),
-      [],
-    ),
-    placeAll: useCallback(
-      (placements: Placement[], inventory: Inventory) =>
-        dispatch({ type: "placeAll", placements, inventory }),
-      [],
-    ),
-    removePlacements: useCallback(
-      (ids: string[]) => dispatch({ type: "removePlacements", ids }),
-      [],
-    ),
-    setStock: useCallback(
-      (typeId: string, n: number) => dispatch({ type: "setStock", typeId, n }),
-      [],
-    ),
-    addStock: useCallback(
-      (typeId: string, count: number) => dispatch({ type: "addStock", typeId, count }),
-      [],
-    ),
-    removeType: useCallback((typeId: string) => dispatch({ type: "removeType", typeId }), []),
-    applyBoard: useCallback(
-      (patch: { placements?: Placement[]; inventory?: Inventory }) =>
-        dispatch({ type: "applyBoard", ...patch }),
-      [],
-    ),
-  };
+  // dispatch is stable, so the actions object is built once; callers list it
+  // as a hook dependency and rely on its identity not changing per render.
+  const actions = useMemo<BoardActions>(
+    () => ({
+      setPlacements: placements => dispatch({ type: "setPlacements", placements }),
+      setInventory: inventory => dispatch({ type: "setInventory", inventory }),
+      addPlacement: placement => dispatch({ type: "addPlacement", placement }),
+      placeAll: (placements, inventory) => dispatch({ type: "placeAll", placements, inventory }),
+      removePlacements: ids => dispatch({ type: "removePlacements", ids }),
+      setStock: (typeId, n) => dispatch({ type: "setStock", typeId, n }),
+      addStock: (typeId, count) => dispatch({ type: "addStock", typeId, count }),
+      removeType: typeId => dispatch({ type: "removeType", typeId }),
+      applyBoard: patch => dispatch({ type: "applyBoard", ...patch }),
+    }),
+    [],
+  );
 
   return [state, actions];
 }

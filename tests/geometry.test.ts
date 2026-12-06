@@ -5,6 +5,8 @@ import {
   fits,
   getDims,
   getTypeSize,
+  groupMoveFits,
+  occupiedKeys,
   resizeFit,
   rotateCells,
   shapeChangeConflicts,
@@ -276,5 +278,55 @@ describe("shapeChangeConflicts", () => {
     expect(
       shapeChangeConflicts("d", tromino, placements, 10, 1, new Set(), byId([domino])),
     ).toEqual([]);
+  });
+});
+
+describe("groupMoveFits", () => {
+  const single: ItemTypeCore = { id: "s", tags: [], synergies: [], cells: [[0, 0]] };
+  const domino: ItemTypeCore = {
+    id: "d",
+    tags: [],
+    synergies: [],
+    cells: [
+      [0, 0],
+      [1, 0],
+    ],
+  };
+  const types = byId([single, domino]);
+  const a: Placement = { id: "a", type: "s", x: 0, y: 0, rot: 0 };
+  const b: Placement = { id: "b", type: "s", x: 1, y: 0, rot: 0 };
+  const wall: Placement = { id: "w", type: "d", x: 3, y: 0, rot: 0 };
+  const stationary = occupiedKeys([wall], types);
+  const noDisabled = new Set<string>();
+
+  it("accepts a move into free cells, including the group's own vacated cells", () => {
+    // a steps into b's old cell while b steps forward: legal for a rigid group.
+    expect(groupMoveFits([a, b], 1, 0, stationary, 6, 2, noDisabled, types)).toBe(true);
+  });
+
+  it("rejects a move onto a stationary placement", () => {
+    expect(groupMoveFits([a, b], 2, 0, stationary, 6, 2, noDisabled, types)).toBe(false);
+  });
+
+  it("rejects a move off the grid", () => {
+    expect(groupMoveFits([a, b], -1, 0, stationary, 6, 2, noDisabled, types)).toBe(false);
+    expect(groupMoveFits([a, b], 0, 2, stationary, 6, 2, noDisabled, types)).toBe(false);
+  });
+
+  it("rejects a move onto a disabled cell", () => {
+    expect(groupMoveFits([a, b], 0, 1, stationary, 6, 2, new Set(["1,1"]), types)).toBe(false);
+  });
+
+  it("agrees with per-piece fits() on every offset", () => {
+    const all = [a, b, wall];
+    for (let dx = -2; dx <= 5; dx++) {
+      for (let dy = -1; dy <= 2; dy++) {
+        const proposed = all.map(p => (p === wall ? p : { ...p, x: p.x + dx, y: p.y + dy }));
+        const expected = proposed
+          .filter(p => p !== wall)
+          .every(p => fits(p, proposed, 6, 2, p.id, noDisabled, types));
+        expect(groupMoveFits([a, b], dx, dy, stationary, 6, 2, noDisabled, types)).toBe(expected);
+      }
+    }
   });
 });

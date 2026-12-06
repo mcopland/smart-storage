@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { findClusters } from "../../model/clusters";
 import type { CatalogById, Inventory, ItemType, Placement, ScoreResult } from "../../model/types";
 import { Glyph } from "../Glyph";
@@ -98,6 +99,10 @@ export function ScorePanel({
   const surfaceSubtle = isWarm ? "#f0ebde" : "rgba(0,0,0,0.18)";
 
   const total = scoreData?.total ?? 0;
+  const clusterCount = useMemo(
+    () => findClusters(placements, typeById).length,
+    [placements, typeById],
+  );
   const perType: Record<string, PerTypeRow> = {};
   for (const p of placements) {
     const tt = typeById[p.type];
@@ -145,11 +150,8 @@ export function ScorePanel({
             {total}
           </div>
           <div style={{ marginTop: 8, font: "12px/1.5 Inter, sans-serif", color: fgDim }}>
-            {placements.length} {placements.length === 1 ? "item" : "items"} {BULLET}{" "}
-            {(() => {
-              const c = findClusters(placements, typeById).length;
-              return `${c} ${c === 1 ? "cluster" : "clusters"}`;
-            })()}
+            {placements.length} {placements.length === 1 ? "item" : "items"} {BULLET} {clusterCount}{" "}
+            {clusterCount === 1 ? "cluster" : "clusters"}
           </div>
           {upperBound !== null && (
             <div

@@ -42,7 +42,7 @@ export function cellsOf(p: Placement, typesById: TypesById): Cell[] {
 
 // Build a set of "x,y" keys for every cell occupied by the given placements.
 // Cheaper than occupancyMap when we only need membership, not which id owns each cell.
-function occupiedKeys(placements: Placement[], typesById: TypesById): Set<string> {
+export function occupiedKeys(placements: Placement[], typesById: TypesById): Set<string> {
   const set = new Set<string>();
   for (const p of placements) {
     for (const [cx, cy] of cellsOf(p, typesById)) {
@@ -119,6 +119,32 @@ export function shapeChangeConflicts(
     }
   }
   return conflicts;
+}
+
+// Whether a group of placements can translate rigidly by (dx, dy).
+// `stationaryOccupied` holds the cells of every placement NOT in the group;
+// build it once per drag with occupiedKeys. The group came from a legal board,
+// so its members cannot collide with each other after a common translation;
+// only grid bounds, disabled cells, and stationary cells need checking.
+export function groupMoveFits(
+  moving: Placement[],
+  dx: number,
+  dy: number,
+  stationaryOccupied: Set<string>,
+  gridW: number,
+  gridH: number,
+  disabledCells: Set<string> | null | undefined,
+  typesById: TypesById,
+): boolean {
+  return moving.every(p =>
+    cellsFitIn(
+      cellsOf({ ...p, x: p.x + dx, y: p.y + dy }, typesById),
+      stationaryOccupied,
+      gridW,
+      gridH,
+      disabledCells,
+    ),
+  );
 }
 
 // Scan row-major, trying all four rotations per cell. Builds occupancy once

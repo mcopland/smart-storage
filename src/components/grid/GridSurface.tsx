@@ -1,4 +1,4 @@
-import { useCallback, useRef } from "react";
+import { useCallback, useLayoutEffect, useRef } from "react";
 import type { CatalogById, Inventory, Placement, ScoreResult } from "../../model/types";
 import { DragGhost } from "./DragGhost";
 import { GridBackground } from "./GridBackground";
@@ -109,10 +109,28 @@ export function GridSurface({
     typesById,
   });
 
-  const onItemPointerDown = (e: React.PointerEvent, p: Placement) => {
-    if (locked) return;
-    drag.onItemPointerDown(e, p);
-  };
+  // Per-item handlers must keep their identity across renders or PlacedItem's
+  // memo never hits; they read the latest values through this ref instead.
+  // It is refreshed synchronously at every commit, so no event sees a stale value.
+  const latest = useRef({ locked, drag, selectedIds, setSelectedIds, onHoverPlacement });
+  useLayoutEffect(() => {
+    latest.current = { locked, drag, selectedIds, setSelectedIds, onHoverPlacement };
+  });
+
+  const onItemPointerDown = useCallback((e: React.PointerEvent, p: Placement) => {
+    if (latest.current.locked) return;
+    latest.current.drag.onItemPointerDown(e, p);
+  }, []);
+  const onItemKeyActivate = useCallback((p: Placement) => {
+    const { selectedIds: sel, setSelectedIds: setSel } = latest.current;
+    setSel(sel.includes(p.id) ? [] : [p.id]);
+  }, []);
+  const onItemHoverEnter = useCallback((p: Placement) => {
+    latest.current.onHoverPlacement?.(p.id);
+  }, []);
+  const onItemHoverLeave = useCallback(() => {
+    latest.current.onHoverPlacement?.(null);
+  }, []);
 
   const onSurfacePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (locked || draggingFromTray) return;
@@ -186,9 +204,9 @@ export function GridSurface({
           score={scoreData?.perItem[p.id]?.total}
           vizMode={vizMode}
           onPointerDown={onItemPointerDown}
-          onKeyActivate={pl => setSelectedIds(selectedIds.includes(pl.id) ? [] : [pl.id])}
-          onHoverEnter={pl => onHoverPlacement && onHoverPlacement(pl.id)}
-          onHoverLeave={() => onHoverPlacement && onHoverPlacement(null)}
+          onKeyActivate={onItemKeyActivate}
+          onHoverEnter={onItemHoverEnter}
+          onHoverLeave={onItemHoverLeave}
           theme={theme}
           iconStyle={iconStyle}
           highlighted={highlightedTypeId === p.type || hoveredId === p.id}

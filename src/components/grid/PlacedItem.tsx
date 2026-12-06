@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { getDims, getShapeCells } from "../../model/geometry";
 import type { CatalogById, Placement } from "../../model/types";
 import { Glyph } from "../Glyph";
@@ -23,8 +24,10 @@ export interface PlacedItemProps {
   typesById: CatalogById;
 }
 
-// Placed item rendered on grid (cell-by-cell for complex shapes)
-export function PlacedItem({
+// Placed item rendered on grid (cell-by-cell for complex shapes). Memoized:
+// GridSurface re-renders on every hover/selection change, and only the items
+// whose own props changed need to recompute their outline path.
+export const PlacedItem = memo(function PlacedItem({
   p,
   cell,
   gap,
@@ -176,4 +179,4 @@ export function PlacedItem({
       )}
     </div>
   );
-}
+});
