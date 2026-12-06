@@ -817,9 +817,15 @@ impl OptimizerSession {
         if self.cur_score < self.best_score {
             return;
         }
+        // Bounded like `visited`: once full, membership is still consulted but
+        // unseen classes fall through to the composition check.
+        let adj_known = if self.best_adj_fps.len() < MAX_VISITED {
+            !self.best_adj_fps.insert(self.cur_fp)
+        } else {
+            self.best_adj_fps.contains(&self.cur_fp)
+        };
         if self.cur_score == self.best_score
-            && (self.best_layouts.len() >= MAX_BEST_LAYOUTS
-                || !self.best_adj_fps.insert(self.cur_fp))
+            && (self.best_layouts.len() >= MAX_BEST_LAYOUTS || adj_known)
         {
             // A tie that cannot add an entry: the browser is full, or this
             // adjacency class (hence its composition) was already examined.
